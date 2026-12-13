@@ -1,0 +1,31 @@
+version: '3'
+tasks:
+  build:
+    desc: Build the binary
+    summary: |
+      Build the project binary into ./bin.
+
+      Uses go build with ldflags.
+    aliases: [b]
+    cmds: [echo building]
+  test:
+    desc: Run the tests
+    cmds: [echo testing]
+  deploy:prod:
+    desc: Deploy to production
+    prompt: Are you sure?
+    cmds: [echo deploying]
+  internal:
+    internal: true
+    cmds: [echo hidden]
+  nodesc:
+    cmds: [echo nodesc]
+  multi:
+    desc: Multi-line and deps
+    deps: [build, test]
+    cmds:
+      - |
+        echo one
+        echo two
+      - task: test
+      - 'echo "args={{.CLI_ARGS}}"'

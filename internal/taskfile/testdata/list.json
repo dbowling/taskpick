@@ -1,0 +1,67 @@
+{
+  "tasks": [
+    {
+      "name": "build",
+      "task": "build",
+      "desc": "Build the binary",
+      "summary": "Build the project binary into ./bin.\n\nUses go build with ldflags.\n",
+      "aliases": [
+        "b"
+      ],
+      "location": {
+        "line": 3,
+        "column": 3,
+        "taskfile": "/work/Taskfile.yml"
+      }
+    },
+    {
+      "name": "multi",
+      "task": "multi",
+      "desc": "Multi-line and deps",
+      "summary": "",
+      "aliases": [],
+      "location": {
+        "line": 23,
+        "column": 3,
+        "taskfile": "/work/Taskfile.yml"
+      }
+    },
+    {
+      "name": "nodesc",
+      "task": "nodesc",
+      "desc": "",
+      "summary": "",
+      "aliases": [],
+      "location": {
+        "line": 21,
+        "column": 3,
+        "taskfile": "/work/Taskfile.yml"
+      }
+    },
+    {
+      "name": "test",
+      "task": "test",
+      "desc": "Run the tests",
+      "summary": "",
+      "aliases": [],
+      "location": {
+        "line": 11,
+        "column": 3,
+        "taskfile": "/work/Taskfile.yml"
+      }
+    },
+    {
+      "name": "deploy:prod",
+      "task": "deploy:prod",
+      "desc": "Deploy to production",
+      "summary": "",
+      "aliases": [],
+      "location": {
+        "line": 14,
+        "column": 3,
+        "taskfile": "/work/Taskfile.yml"
+      }
+    }
+  ],
+  "location": "/work/Taskfile.yml"
+}

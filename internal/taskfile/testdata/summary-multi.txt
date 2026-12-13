@@ -1,0 +1,14 @@
+task: multi
+
+Multi-line and deps
+
+dependencies:
+ - build
+ - test
+
+commands:
+ - echo one
+echo two
+
+ - Task: test
+ - echo "args="

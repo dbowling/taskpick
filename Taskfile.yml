@@ -1,0 +1,73 @@
+# https://taskfile.dev
+version: '3'
+
+vars:
+  BIN: bin/taskpick
+  VERSION:
+    sh: git describe --tags --always --dirty 2>/dev/null || echo dev
+  LDFLAGS: -s -w -X main.version={{.VERSION}}
+
+tasks:
+  default:
+    desc: Open taskpick on this Taskfile
+    summary: |
+      Runs taskpick from source against this very Taskfile, which is the quickest
+      way to try a change by hand.
+    cmds:
+      - go run . {{.CLI_ARGS}}
+
+  build:
+    desc: Build the taskpick binary into ./bin
+    aliases: [b]
+    sources: ['**/*.go', go.mod, go.sum]
+    generates: ['{{.BIN}}']
+    cmds:
+      - go build -trimpath -ldflags "{{.LDFLAGS}}" -o {{.BIN}} .
+
+  install:
+    desc: Install taskpick into your Go bin directory
+    cmds:
+      - go install -trimpath -ldflags "{{.LDFLAGS}}" .
+
+  test:
+    desc: Run the tests with the race detector
+    aliases: [t]
+    cmds:
+      - go test -race -count=1 ./... {{.CLI_ARGS}}
+
+  cover:
+    desc: Run the tests and open the coverage report
+    cmds:
+      - go test -coverprofile=coverage.out ./...
+      - go tool cover -html=coverage.out
+
+  lint:
+    desc: Lint with golangci-lint
+    aliases: [l]
+    preconditions:
+      - sh: command -v golangci-lint
+        msg: 'golangci-lint is not installed: https://golangci-lint.run/welcome/install/'
+    cmds:
+      - golangci-lint run
+
+  fmt:
+    desc: Format the code
+    cmds:
+      - gofmt -w .
+
+  tidy:
+    desc: Tidy go.mod and go.sum
+    cmds:
+      - go mod tidy
+
+  ci:
+    desc: Everything CI checks, in order
+    cmds:
+      - task: lint
+      - task: test
+      - task: build
+
+  clean:
+    desc: Remove build output
+    cmds:
+      - rm -rf bin coverage.out
