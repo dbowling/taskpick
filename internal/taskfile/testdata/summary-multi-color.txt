@@ -1,0 +1,15 @@
+[0mtask: [0m[32mmulti
+[0m[0m
+[0m[0mMulti-line and deps
+[0m[0m
+[0m[0mdependencies:
+[0m[0m - build
+[0m[0m - test
+[0m[0m
+[0m[0mcommands:
+[0m[0m - [0m[33mecho one
+echo two
+
+[0m[0m - [0m[32mTask: test
+[0m[0m - [0m[33mecho "args="
+[0m

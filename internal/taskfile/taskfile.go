@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Task is one entry of `task --list-all --json`.
@@ -107,7 +109,7 @@ type Details struct {
 
 // Details runs `task --summary NAME` and keeps its dependency and command lists.
 func (r Runner) Details(ctx context.Context, name string) (Details, error) {
-	out, err := r.output(ctx, "--summary", name)
+	out, err := r.output(ctx, "--color=false", "--summary", name)
 	if err != nil {
 		return Details{}, err
 	}
@@ -122,7 +124,9 @@ func ParseSummary(s string) Details {
 		d       Details
 		section *[]string
 	)
-	for line := range strings.Lines(s) {
+	// go-task colours this output when CI or FORCE_COLOR is set. Details asks
+	// for no colour, and escape codes are stripped here too for other callers.
+	for line := range strings.Lines(ansi.Strip(s)) {
 		line = strings.TrimRight(line, "\r\n")
 		if isHeader(line) {
 			switch line {

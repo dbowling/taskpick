@@ -33,17 +33,22 @@ func TestParseList(t *testing.T) {
 }
 
 func TestParseSummary(t *testing.T) {
-	data, err := os.ReadFile("testdata/summary-multi.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := ParseSummary(string(data))
-	if want := []string{"build", "test"}; !slices.Equal(d.Deps, want) {
-		t.Fatalf("deps = %q, want %q", d.Deps, want)
-	}
-	want := []string{"echo one\necho two", "Task: test", `echo "args="`}
-	if !slices.Equal(d.Commands, want) {
-		t.Fatalf("commands = %q, want %q", d.Commands, want)
+	// The second fixture is what go-task prints with CI or FORCE_COLOR set.
+	for _, fixture := range []string{"testdata/summary-multi.txt", "testdata/summary-multi-color.txt"} {
+		t.Run(fixture, func(t *testing.T) {
+			data, err := os.ReadFile(fixture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := ParseSummary(string(data))
+			if want := []string{"build", "test"}; !slices.Equal(d.Deps, want) {
+				t.Fatalf("deps = %q, want %q", d.Deps, want)
+			}
+			want := []string{"echo one\necho two", "Task: test", `echo "args="`}
+			if !slices.Equal(d.Commands, want) {
+				t.Fatalf("commands = %q, want %q", d.Commands, want)
+			}
+		})
 	}
 }
 
