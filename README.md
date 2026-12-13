@@ -35,6 +35,27 @@ press <kbd>enter</kbd> to run it.
 
 ## Install
 
+With [mise](https://mise.jdx.dev), using its Go backend:
+
+```sh
+mise use -g go:github.com/dbowling/taskpick@latest
+mise use -g task        # go-task itself, if you don't have it yet
+```
+
+Or pin it in a project's `mise.toml`:
+
+```toml
+[tools]
+go = "latest"
+task = "latest"
+"go:github.com/dbowling/taskpick" = "latest"
+```
+
+mise builds taskpick from source, so it needs Go 1.26 or newer. If mise
+doesn't manage Go for you yet, `mise use -g go@latest` sets that up.
+
+With Go directly:
+
 ```sh
 go install github.com/dbowling/taskpick@latest
 ```
