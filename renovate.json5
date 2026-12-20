@@ -1,0 +1,155 @@
+// Renovate keeps every dependency current: Go modules (the app and the three
+// build-tool modules under tools/), GitHub Actions, and the tool versions that
+// are pinned in workflow files.
+//
+// The merge policy rests on one rule: the required "CI passed" check is the
+// gate. Renovate merges a minor or patch update by itself only once that check
+// is green, and leaves a major update as a pull request for a person.
+// See RELEASING.md ("Dependency updates").
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+
+  extends: [
+    // Pins GitHub Actions to commit digests (keeping the version in a trailing
+    // comment), pins Docker digests, and groups monorepos and well-known sets.
+    "config:best-practices",
+  ],
+
+  timezone: "UTC",
+  schedule: ["before 6am on monday"],
+
+  // A package version that was published hours ago is the one most likely to be
+  // yanked or to be malicious. Waiting a few days costs little and filters
+  // most of those out.
+  minimumReleaseAge: "3 days",
+  internalChecksFilter: "strict",
+
+  // Never leave a pile of open pull requests. Everything lands one by one,
+  // rebased onto main so the merged result is exactly what CI tested.
+  prConcurrentLimit: 5,
+  prHourlyLimit: 0,
+  rebaseWhen: "behind-base-branch",
+  // Renovate itself merges, and only after it has seen every check on the pull
+  // request pass. GitHub's own auto-merge is left off on purpose: with no
+  // required status check configured on main it merges at once, without waiting
+  // for CI.
+  platformAutomerge: false,
+  automergeType: "pr",
+  automergeStrategy: "squash",
+
+  // Commit messages read "chore(deps): update ...". The release notes sort on
+  // that prefix (see the changelog groups in .goreleaser.yaml).
+  semanticCommits: "enabled",
+  semanticCommitType: "chore",
+  semanticCommitScope: "deps",
+
+  dependencyDashboard: true,
+  dependencyDashboardTitle: "Dependency dashboard",
+  commitMessageTopic: "{{depName}}",
+  labels: ["dependencies"],
+
+  postUpdateOptions: ["gomodTidy", "gomodUpdateImportPaths"],
+
+  vulnerabilityAlerts: {
+    // Security fixes skip the schedule and the waiting period.
+    schedule: ["at any time"],
+    minimumReleaseAge: null,
+    labels: ["dependencies", "security"],
+    semanticCommitType: "fix",
+  },
+
+  packageRules: [
+    {
+      description: "Minor and patch updates merge by themselves once CI passes",
+      matchUpdateTypes: ["minor", "patch", "digest", "pin", "pinDigest"],
+      automerge: true,
+    },
+    {
+      description: "Major updates always wait for a person",
+      matchUpdateTypes: ["major"],
+      automerge: false,
+      addLabels: ["major"],
+    },
+
+    // ---- Go -----------------------------------------------------------
+    {
+      description: "The go directive is the minimum Go that can build taskpick. Raise it by hand, not by bot",
+      matchManagers: ["gomod"],
+      matchDepTypes: ["golang"],
+      enabled: false,
+    },
+    {
+      description: "The toolchain line decides which Go compiles every release, so a new one is a reviewed change. Patch releases carry security fixes, so they merge by themselves and skip the waiting period",
+      matchManagers: ["gomod"],
+      matchDepTypes: ["toolchain"],
+      groupName: "Go toolchain",
+      commitMessageTopic: "Go toolchain",
+      minimumReleaseAge: null,
+      automerge: true,
+      matchUpdateTypes: ["patch"],
+    },
+    {
+      description: "A new Go minor version changes what the compiler produces, so it is never merged by itself",
+      matchManagers: ["gomod"],
+      matchDepTypes: ["toolchain"],
+      matchUpdateTypes: ["minor", "major"],
+      automerge: false,
+    },
+    {
+      description: "One pull request for the build tools, so goreleaser, actionlint and govulncheck stay consistent",
+      matchManagers: ["gomod"],
+      matchFileNames: ["tools/**"],
+      groupName: "Go build tools",
+      commitMessageTopic: "build tools",
+    },
+    {
+      description: "The libraries that taskpick itself ships with",
+      matchManagers: ["gomod"],
+      matchFileNames: ["go.mod"],
+      matchDepTypes: ["require"],
+      groupName: "Go modules",
+      commitMessageTopic: "Go modules",
+    },
+
+    // ---- GitHub Actions and pinned tool versions ----------------------
+    {
+      description: "One pull request for all workflow action updates",
+      matchManagers: ["github-actions"],
+      groupName: "GitHub Actions",
+      commitMessageTopic: "GitHub Actions",
+      pinDigests: true,
+    },
+    {
+      description: "Tool versions that are written into workflow files",
+      matchManagers: ["custom.regex"],
+      groupName: "CI tools",
+      commitMessageTopic: "CI tools",
+    },
+    {
+      description: "zizmor-action and the zizmor version it installs move together",
+      matchDepNames: ["zizmorcore/zizmor-action", "zizmor"],
+      groupName: "zizmor",
+      commitMessageTopic: "zizmor",
+    },
+  ],
+
+  customManagers: [
+    {
+      // Any workflow line that follows a comment like
+      //   # renovate: datasource=github-releases depName=golangci/golangci-lint
+      // and carries a "version:" value. This is how the golangci-lint, go-task
+      // and zizmor versions are pinned.
+      customType: "regex",
+      description: "Tool versions pinned in workflow files",
+      managerFilePatterns: ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      matchStrings: [
+        "# renovate: datasource=(?<datasource>[a-z-]+?) depName=(?<depName>[^\\s]+?)(?: versioning=(?<versioning>[a-z-]+?))?\\s+version: v?(?<currentValue>[^\\s]+)",
+      ],
+      // Release tags start with "v" (v2.16.0) but a workflow may spell the
+      // version with or without it (golangci-lint does, go-task and zizmor do
+      // not). Ignore the tag's "v" when comparing, and leave the workflow's
+      // own spelling alone.
+      extractVersionTemplate: "^v?(?<version>.+)$",
+    },
+  ],
+}
