@@ -1,0 +1,93 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+#
+# GoReleaser builds the release archives. It never publishes anything itself:
+# .github/workflows/release.yml builds with `--skip=publish`, checks that a
+# second machine gets byte-identical archives, attests them, and only then
+# creates the GitHub release. See RELEASING.md.
+#
+# Everything below is chosen so that the same commit always produces the same
+# bytes: static binaries, no build date, no absolute paths, fixed timestamps and
+# ownership inside the archives, and a Go toolchain pinned in go.mod.
+version: 2
+
+project_name: taskpick
+
+before:
+  hooks:
+    # Fail early if the module cache and go.sum disagree.
+    - go mod verify
+
+builds:
+  - id: taskpick
+    main: .
+    binary: taskpick
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      # `taskpick --version` and `--self-update` read main.version. It keeps the
+      # leading "v", like the tag and like what `go install` records. There is
+      # deliberately no date or hostname here: they would make builds differ.
+      - -s -w -X main.version=v{{ .Version }}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    # Binary file times come from the commit, not from the clock.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: taskpick
+    # The names are a contract with `taskpick --self-update`, which builds them
+    # from the version, GOOS and GOARCH. Change them in internal/update too.
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    builds_info:
+      mode: 0o755
+      owner: root
+      group: root
+      mtime: "{{ .CommitDate }}"
+    files:
+      - src: LICENSE
+        info: &file_info
+          mode: 0o644
+          owner: root
+          group: root
+          mtime: "{{ .CommitDate }}"
+      - src: README.md
+        info: *file_info
+
+checksum:
+  # Also a contract with `--self-update`. The release workflow attests these
+  # digests, so every archive is covered by one signed statement.
+  name_template: "{{ .ProjectName }}_{{ .Version }}_checksums.txt"
+  algorithm: sha256
+
+snapshot:
+  # What `task snapshot` and CI build. Never published.
+  version_template: "{{ incpatch .Version }}-SNAPSHOT-{{ .ShortCommit }}"
+
+changelog:
+  use: git
+  sort: asc
+  abbrev: 7
+  filters:
+    exclude:
+      - '^docs?(\(.+\))?:'
+      - '^test(s)?(\(.+\))?:'
+      - '^ci(\(.+\))?:'
+      - '^chore\((deps-dev|release)\)'
+      - "^Merge (pull request|branch)"
+  groups:
+    - title: Dependencies
+      regexp: '^.*?(chore|fix)\(deps\)'
+      order: 1
+    - title: Changes
+      order: 0
+
+# The release is created by the workflow, after attestation. Keep GoReleaser
+# from trying to.
+release:
+  disable: true
