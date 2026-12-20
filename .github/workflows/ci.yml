@@ -1,42 +1,208 @@
 name: CI
 
+# What has to be green before anything is merged, and before anything is
+# released. Dependency updates are merged automatically when this passes, so
+# every check here is also a safety net for those.
+
 on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
+  # The release workflow runs the whole suite again on the exact commit it is
+  # about to build.
+  workflow_call:
+  # Advisories appear without anyone pushing: the daily run finds them.
+  schedule:
+    - cron: "23 5 * * *"
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
+    name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
+          # renovate: datasource=github-releases depName=golangci/golangci-lint
           version: v2.16.0
 
+  modules:
+    name: Modules are tidy and verified
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/*/go.sum
+      # -diff fails, instead of rewriting, when go.mod or go.sum would change.
+      # (The tools modules are not checked this way: re-resolving GoReleaser's
+      # whole dependency graph takes minutes, and a go.sum that was wrong would
+      # already fail the first `go tool` call below.)
+      - run: go mod tidy -diff
+      # Every downloaded module must still match its go.sum hash.
+      - run: go mod verify
+      - run: go -C tools/goreleaser mod verify
+      - run: go -C tools/actionlint mod verify
+      - run: go -C tools/govulncheck mod verify
+
   test:
+    name: Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      # A missing go-task would skip the tests that run the real thing. That
+      # must fail the build, or a green check would mean less than it seems.
+      TASKPICK_REQUIRE_TASK: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # git describe needs tags for the version
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # go-task is needed to run the Taskfile and for the integration test.
+      # go-task is needed to run the Taskfile and by the tests that run it.
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
-          version: 3.x
-      - run: task test
-      - run: task build
-      - run: ./bin/taskpick --version
+          # renovate: datasource=github-releases depName=go-task/task
+          version: 3.55.0
+      - run: task test -- -coverprofile=coverage.out -covermode=atomic
+      - name: Coverage
+        if: runner.os == 'Linux'
+        run: |
+          {
+            echo '### Test coverage'
+            echo '```'
+            go tool cover -func=coverage.out | tail -n 1
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      # Build the binary and start it.
+      - run: task smoke
+
+  release-build:
+    name: Release build is valid and reproducible
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # GoReleaser derives the snapshot version from tags
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/*/go.sum
+      - run: go tool -modfile=tools/goreleaser/go.mod goreleaser check
+      # Two builds of the same commit, in different places and conditions, must
+      # produce identical archives. A dependency update that breaks that fails here.
+      - name: Build twice and compare
+        env:
+          REPRO_KEEP: ${{ runner.temp }}/dist
+        run: ./scripts/check-reproducible.sh
+      # Whatever GoReleaser produced has to be installable by `--self-update`.
+      - name: Install the archives through the updater
+        env:
+          TASKPICK_DIST: ${{ runner.temp }}/dist
+        run: go test -count=1 -run '^TestRealRelease$' -v ./internal/update
+
+  vulnerabilities:
+    name: Known vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/*/go.sum
+      # Only reports what the code can actually reach, so it is quiet unless
+      # there is something to do.
+      - run: go tool -modfile=tools/govulncheck/go.mod govulncheck ./...
+
+  workflows:
+    name: Workflows and scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # zizmor looks up the actions the workflows use
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/*/go.sum
+      # actionlint also runs shellcheck over every `run:` block.
+      - run: go tool -modfile=tools/actionlint/go.mod actionlint
+      - run: shellcheck scripts/*.sh
+      - run: ./scripts/test-next-version.sh
+      # Security audit of the workflows themselves: unpinned actions, injection,
+      # excessive permissions, credentials left in the checkout.
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          # renovate: datasource=pypi depName=zizmor
+          version: 1.33.1
+          advanced-security: false
+          annotations: true
+
+  # The one check to require before merging. It stays red if any job above
+  # failed or was cancelled, and it is what Renovate waits for.
+  ok:
+    name: CI passed
+    if: always()
+    needs: [lint, modules, test, release-build, vulnerabilities, workflows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done

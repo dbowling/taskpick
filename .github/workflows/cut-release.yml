@@ -1,0 +1,94 @@
+name: Cut release
+
+# Creates the next version tag and starts the Release workflow on it.
+#
+#   - Weekly, if something that ends up in the binary changed since the last
+#     release. Patch releases only. Switch this off by setting the repository
+#     variable AUTO_RELEASE to "false".
+#   - On demand: Actions > Cut release > Run workflow, to pick patch, minor or
+#     major, or to create v0.1.0 when there is no release yet.
+#
+# Pushing a tag by hand works as well; see RELEASING.md.
+
+on:
+  schedule:
+    - cron: "41 7 * * 4" # Thursdays, 07:41 UTC
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to raise
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions: {}
+
+concurrency:
+  group: cut-release
+  cancel-in-progress: false
+
+jobs:
+  cut:
+    name: Tag and release
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.AUTO_RELEASE != 'false')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the tag
+      actions: write # start the Release workflow on it
+      checks: read # see whether CI passed on this commit
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Work out the next version
+        id: next
+        env:
+          BUMP: ${{ inputs.bump || 'patch' }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          args=("$BUMP")
+          if [ "$EVENT" = schedule ]; then
+            args+=(--scheduled)
+          else
+            args+=(--first-ok)
+          fi
+          tag=$(./scripts/next-version.sh "${args[@]}")
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+          if [ -z "$tag" ]; then
+            echo "Nothing to release this time." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The Release workflow runs CI again before it builds, but by then the
+      # tag exists. Looking first keeps a broken commit from burning a version.
+      - name: CI has passed on this commit
+        if: steps.next.outputs.tag != ''
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          result=$(gh api "repos/$GH_REPO/commits/$SHA/check-runs?check_name=CI%20passed&filter=latest" \
+            --jq '.check_runs[0].conclusion // "missing"')
+          if [ "$result" != success ]; then
+            echo "::error::CI has not passed on $SHA (result: $result), so nothing is released."
+            exit 1
+          fi
+
+      - name: Tag the commit and start the release
+        if: steps.next.outputs.tag != ''
+        env:
+          TAG: ${{ steps.next.outputs.tag }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA" --silent
+          # A tag created with the workflow token does not trigger workflows
+          # (a rule that exists to prevent loops), so start the run explicitly.
+          gh workflow run release.yml --ref "$TAG"
+          echo "Tagged $TAG at $SHA. The Release workflow is building it." >>"$GITHUB_STEP_SUMMARY"
