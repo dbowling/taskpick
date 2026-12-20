@@ -1,0 +1,239 @@
+name: Release
+
+# Builds, checks, attests and publishes a release for a version tag.
+# RELEASING.md explains how to start one and what each step guarantees.
+#
+#   checks     the tag is a version tag, and on main
+#   ci         the whole CI suite again, on exactly this commit
+#   build      GoReleaser builds the archives; no token, no write access
+#   reproduce  a different machine builds them again; the checksums must match
+#   publish    attest, upload as a draft, publish (immutable from here), verify
+#
+# Only the last job can write anything, and the only code it runs is the
+# GitHub CLI and GitHub's own actions. The code that compiles the program runs in
+# `build` and `reproduce`, which are given a read-only token and no way to sign.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  # Started by the "Cut release" workflow, or by hand from a tag to retry a run.
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: Check the tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag is a version, on main
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" != tag ]; then
+            echo "::error::Run this workflow from a version tag, not from the $REF_TYPE '$TAG'."
+            exit 1
+          fi
+          if ! [[ $TAG =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            echo "::error::'$TAG' is not a version like v1.2.3 or v1.2.3-rc.1."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::error::$TAG points at $SHA, which is not on main. Releases are only cut from main."
+            exit 1
+          fi
+
+  ci:
+    name: CI
+    needs: checks
+    # zizmor suggests GitHub's newer "$/" spelling here. "./" is the long-standing
+    # form of the same reference (this repository, at this commit).
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+    permissions:
+      contents: read # check out the code
+      actions: read # zizmor, in CI, looks up the actions the workflows use
+
+  build:
+    name: Build
+    needs: [checks, ci]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # GoReleaser needs the tags, and history for the changelog
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # nothing restored from a cache may end up in a release
+      - name: Build the release archives
+        run: go tool -modfile=tools/goreleaser/go.mod goreleaser release --clean --skip=publish
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*_checksums.txt
+            dist/CHANGELOG.md
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0 # the archives are compressed already
+
+  reproduce:
+    name: Reproduce on another machine
+    needs: build
+    # A different operating system and CPU architecture from `build`. If the
+    # build depended on its environment, it would show here.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the release archives again
+        run: go tool -modfile=tools/goreleaser/go.mod goreleaser release --clean --skip=publish
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: published
+      - name: Both builds are identical
+        run: |
+          set -euo pipefail
+          diff -u published/taskpick_*_checksums.txt dist/taskpick_*_checksums.txt
+          echo "Both machines produced identical archives."
+
+  publish:
+    name: Publish
+    needs: [checks, build, reproduce]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Add required reviewers to this environment (Settings > Environments) to
+    # approve each release after the checks above have passed.
+    environment: release
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the attestation
+      attestations: write # store the attestation
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      # Only the release notes template is needed from the repository. This has
+      # to come first: checkout cleans the workspace, which would remove dist/.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/release-notes-footer.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: What was built is exactly what was checked
+        id: files
+        run: |
+          set -euo pipefail
+          version=${TAG#v}
+          sums="dist/taskpick_${version}_checksums.txt"
+          test -f "$sums"
+          # The archives must match their checksums, and there must be no
+          # archive that the checksums do not list (it would ship unattested).
+          (cd dist && sha256sum --check --strict "$(basename "$sums")")
+          diff <(awk '{print $2}' "$sums" | sort) <(cd dist && printf '%s\n' *.tar.gz *.zip | sort)
+          test "$(wc -l <"$sums")" -eq 6
+          echo "checksums=$sums" >>"$GITHUB_OUTPUT"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: ${{ steps.files.outputs.checksums }}
+
+      - name: Write the release notes
+        run: |
+          set -euo pipefail
+          {
+            cat dist/CHANGELOG.md
+            sed -e "s|{{TAG}}|$TAG|g" -e "s|{{VERSION}}|${TAG#v}|g" -e "s|{{REPO}}|$GH_REPO|g" \
+              "$GITHUB_WORKSPACE/.github/release-notes-footer.md"
+          } >notes.md
+
+      # Everything is uploaded to a draft first. Publishing is the last step,
+      # because after it the release can no longer be changed.
+      - name: Create the draft release
+        run: |
+          set -euo pipefail
+          # A retried run may find the draft its earlier attempt left behind.
+          if state=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$state" != true ]; then
+              echo "::error::$TAG is already published and cannot be replaced. Cut a new version."
+              exit 1
+            fi
+            gh release delete "$TAG" --yes
+          fi
+          flags=()
+          case $TAG in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/*_checksums.txt \
+            --verify-tag --draft --title "$TAG" --notes-file notes.md "${flags[@]}"
+
+      - name: Publish
+        run: |
+          set -euo pipefail
+          case $TAG in
+            *-*) gh release edit "$TAG" --draft=false --prerelease ;;
+            *) gh release edit "$TAG" --draft=false --latest ;;
+          esac
+
+      - name: Verify what was published
+        run: |
+          set -euo pipefail
+          retry() { # the attestations take a few seconds to become available
+            for _ in 1 2 3 4 5 6; do
+              "$@" && return 0
+              sleep 10
+            done
+            return 1
+          }
+          if ! retry gh release verify "$TAG"; then
+            echo "::error::$TAG was published but has no release attestation. Turn on Settings > General > Releases > 'Immutable releases' and cut a new version. See RELEASING.md."
+            exit 1
+          fi
+          if [ "$(gh release view "$TAG" --json isImmutable --jq .isImmutable)" != true ]; then
+            echo "::error::$TAG was published but is not immutable. Turn on 'Immutable releases' in the repository settings and cut a new version."
+            exit 1
+          fi
+          for file in dist/*.tar.gz dist/*.zip dist/*_checksums.txt; do
+            retry gh release verify-asset "$TAG" "$file"
+          done
+          for file in dist/*.tar.gz dist/*.zip; do
+            retry gh attestation verify "$file" --repo "$GH_REPO" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG"
+          done
+          echo "$TAG is published, immutable and verified." >>"$GITHUB_STEP_SUMMARY"
