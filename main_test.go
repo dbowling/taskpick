@@ -54,6 +54,12 @@ func parse(t *testing.T, args ...string) (c cli, out string, exited bool, err er
 }
 
 func TestParseFlags(t *testing.T) {
+	// Kong turns a directory into an absolute path, so on Windows "/src"
+	// becomes `D:\src`. Ask for the absolute form on every platform.
+	src, err := filepath.Abs(string(filepath.Separator) + "src")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, tc := range map[string]struct {
 		args []string
 		want cli
@@ -61,7 +67,7 @@ func TestParseFlags(t *testing.T) {
 		"none":        {nil, cli{}},
 		"query":       {[]string{"-q", "dep"}, cli{Query: "dep"}},
 		"long query":  {[]string{"--query=dep"}, cli{Query: "dep"}},
-		"dir":         {[]string{"-d", "/src"}, cli{Dir: "/src"}},
+		"dir":         {[]string{"-d", src}, cli{Dir: src}},
 		"taskfile":    {[]string{"-t", "Other.yml"}, cli{Taskfile: "Other.yml"}},
 		"global":      {[]string{"-g"}, cli{Global: true}},
 		"print":       {[]string{"-p"}, cli{Print: true}},

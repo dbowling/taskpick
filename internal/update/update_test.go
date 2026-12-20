@@ -662,14 +662,18 @@ func TestDefaults(t *testing.T) {
 
 // If the repository is renamed, the updater must follow it or it would look for
 // releases in the wrong place.
+// lf is a file's text with Unix line endings: Git on Windows checks files out
+// with CRLF.
+func lf(b []byte) string { return strings.ReplaceAll(string(b), "\r\n", "\n") }
+
 func TestDefaultRepoMatchesModule(t *testing.T) {
 	mod, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := "module github.com/" + DefaultRepo + "\n"
-	if !strings.HasPrefix(string(mod), want) {
-		t.Fatalf("go.mod starts %q, want %q", strings.SplitN(string(mod), "\n", 2)[0], strings.TrimSpace(want))
+	if text := lf(mod); !strings.HasPrefix(text, want) {
+		t.Fatalf("go.mod starts %q, want %q", strings.SplitN(text, "\n", 2)[0], strings.TrimSpace(want))
 	}
 }
 
@@ -791,7 +795,7 @@ func TestAssetNamesMatchGoreleaserConfig(t *testing.T) {
 		"- goos: windows\n        formats: [zip]",
 		"project_name: " + binaryName,
 	} {
-		if !strings.Contains(string(cfg), want) {
+		if !strings.Contains(lf(cfg), want) {
 			t.Errorf(".goreleaser.yaml no longer contains %q; internal/update builds download names assuming it", want)
 		}
 	}
