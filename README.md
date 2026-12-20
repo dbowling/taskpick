@@ -4,22 +4,10 @@ A fuzzy, fzf-style picker for [go-task](https://taskfile.dev). Run `taskpick` in
 directory with a Taskfile, type a few letters, read what the task does, and
 press <kbd>enter</kbd> to run it.
 
-```text
- taskpick  Taskfile.yml
-❯ te
-  2/10 ─────────────────────────────────────────────────────────────────────
-▌ test t                 ╭─────────────────────────────────────────────────╮
-  cover                  │ test  aka t                                     │
-                         │                                                 │
-                         │ Run the tests with the race detector            │
-                         │                                                 │
-                         │ COMMANDS                                        │
-                         │ $ go test -race -count=1 ./...                  │
-                         │                                                 │
-                         │ Taskfile.yml:32                                 │
-                         ╰─────────────────────────────────────────────────╯
- enter run • tab run with args • ↑/↓ move • shift+↑/↓ scroll • ctrl+t preview
-```
+<p align="center">
+  <img src="docs/screenshots/filter.png" width="830"
+       alt="taskpick filtering this repo's Taskfile with the query “te”: the list shows test and cover, and the preview pane shows the test task's description, command and location.">
+</p>
 
 - **Fuzzy filtering that behaves like fzf.** Scores come from fzf's own matching
   algorithm, and the query understands fzf's extended syntax.
@@ -32,6 +20,32 @@ press <kbd>enter</kbd> to run it.
   passed after `--` and show up in the Taskfile as `{{.CLI_ARGS}}`.
 - **Looks right in light and dark terminals**, and falls back to a one-column
   list with inline descriptions when the window is narrow.
+
+### A closer look
+
+Argument mode, opened with <kbd>tab</kbd>. Pressing <kbd>enter</kbd> here runs
+`task test -- -run TestModel -v`:
+
+<p align="center">
+  <img src="docs/screenshots/args.png" width="830"
+       alt="taskpick in argument mode: the prompt reads “test args ❯ -run TestModel -v” above the test task's preview.">
+</p>
+
+Matching is fuzzy, so `bld` finds `build`, with the matched letters picked
+out. The colours follow your terminal, here a light one:
+
+<p align="center">
+  <img src="docs/screenshots/light.png" width="830"
+       alt="taskpick in a light terminal with the query “bld”, showing the build task selected with its command in the preview.">
+</p>
+
+In a narrow window the preview gives way to a single column with each task's
+description beside its name:
+
+<p align="center">
+  <img src="docs/screenshots/narrow.png" width="555"
+       alt="taskpick in a 64-column terminal: all ten tasks listed with aliases and descriptions inline, and no preview pane.">
+</p>
 
 ## Install
 
