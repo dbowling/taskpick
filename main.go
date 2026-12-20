@@ -5,7 +5,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime/debug"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/dbowling/taskpick/internal/taskfile"
 	"github.com/dbowling/taskpick/internal/ui"
+	"github.com/dbowling/taskpick/internal/update"
 )
 
 // version is set at build time with -ldflags "-X main.version=…".
@@ -33,21 +36,46 @@ type cli struct {
 	NoPreview bool   `help:"Start with the preview pane hidden."`
 	TaskBin   string `name:"task-bin" env:"TASKPICK_TASK_BIN" placeholder:"PATH" help:"go-task binary to use. Defaults to task, then go-task, on PATH."`
 
+	SelfUpdate bool   `name:"self-update" help:"Replace this taskpick with the latest release and exit."`
+	UpdateTo   string `name:"update-to" placeholder:"VERSION" help:"With --self-update, install this release (such as v0.2.0) instead of the latest. Can also roll back."`
+
 	Version kong.VersionFlag `short:"v" help:"Print the version and exit."`
 
 	Args []string `arg:"" optional:"" passthrough:"" help:"Arguments for the task, given after --. The Taskfile reads them as {{.CLI_ARGS}}."`
 }
 
-func main() {
-	var c cli
-	kctx := kong.Parse(&c,
+// Validate is called by kong once the flags are parsed.
+func (c *cli) Validate() error {
+	if c.UpdateTo != "" && !c.SelfUpdate {
+		return errors.New("--update-to needs --self-update")
+	}
+	return nil
+}
+
+// kongOptions is shared with the tests, so they parse exactly as main does.
+func kongOptions() []kong.Option {
+	return []kong.Option{
 		kong.Name("taskpick"),
-		kong.Description("A fuzzy TUI picker for go-task. Type to filter, enter to run.\n\n"+
+		kong.Description("A fuzzy TUI picker for go-task. Type to filter, enter to run.\n\n" +
 			"Query syntax (as in fzf): 'exact  ^prefix  suffix$  !not  a | b"),
 		kong.Vars{"version": buildVersion()},
 		kong.UsageOnError(),
+	}
+}
+
+func main() {
+	var c cli
+	kctx := kong.Parse(&c, kongOptions()...)
+	ctx := context.Background()
+	var (
+		code int
+		err  error
 	)
-	code, err := run(context.Background(), c)
+	if c.SelfUpdate {
+		err = selfUpdate(ctx, update.New(), buildVersion(), c.UpdateTo, os.Stdout)
+	} else {
+		code, err = run(ctx, c, os.Stdout)
+	}
 	if err != nil {
 		_, _ = lipgloss.Fprintln(os.Stderr, lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Render("taskpick: ")+err.Error())
 		if code == 0 {
@@ -57,7 +85,31 @@ func main() {
 	kctx.Exit(code)
 }
 
-func run(ctx context.Context, c cli) (int, error) {
+// selfUpdate installs a release over the running binary and reports what it did
+// to out. target is empty for the latest release.
+func selfUpdate(ctx context.Context, u *update.Updater, current, target string, out io.Writer) error {
+	u.UserAgent = "taskpick/" + current
+	u.Logf = func(format string, args ...any) { _, _ = fmt.Fprintf(out, format+"\n", args...) }
+	res, err := u.Update(ctx, current, target)
+	switch {
+	case errors.Is(err, update.ErrNotRelease):
+		return fmt.Errorf("this is a development build (%s), not a release, so it cannot update itself; "+
+			"install a release from https://github.com/%s/releases", current, update.DefaultRepo)
+	case err != nil:
+		return err
+	case !res.Updated && target == "":
+		_, _ = fmt.Fprintf(out, "taskpick %s is already the latest release.\n", res.Current)
+	case !res.Updated:
+		_, _ = fmt.Fprintf(out, "taskpick is already at %s.\n", res.Current)
+	default:
+		_, _ = fmt.Fprintf(out, "Updated %s from %s to %s.\n", res.Path, res.Current, res.Target)
+	}
+	return nil
+}
+
+// run does what the flags ask for and returns the exit code. out receives the
+// task name printed by --print.
+func run(ctx context.Context, c cli, out io.Writer) (int, error) {
 	bin := c.TaskBin
 	if bin == "" {
 		var err error
@@ -109,7 +161,7 @@ func run(ctx context.Context, c cli) (int, error) {
 	}
 	sel.Args = append(sel.Args, c.Args...)
 	if c.Print {
-		fmt.Println(sel.Task)
+		_, _ = fmt.Fprintln(out, sel.Task)
 		return 0, nil
 	}
 

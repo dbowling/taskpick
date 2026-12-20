@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"slices"
 	"testing"
+
+	"github.com/dbowling/taskpick/internal/tasktest"
 )
 
 func TestParseList(t *testing.T) {
@@ -74,11 +76,7 @@ func TestRunCommand(t *testing.T) {
 
 // TestAgainstTask runs the real binary when it is installed.
 func TestAgainstTask(t *testing.T) {
-	bin, err := FindBinary("task", "go-task")
-	if err != nil {
-		t.Skip(err)
-	}
-	r := Runner{Bin: bin, Dir: "testdata"}
+	r := Runner{Bin: tasktest.Require(t), Dir: "testdata"}
 	ctx := context.Background()
 	l, err := r.List(ctx, false)
 	if err != nil {
