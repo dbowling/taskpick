@@ -2,6 +2,8 @@ module github.com/dbowling/taskpick
 
 go 1.26.0
 
+toolchain go1.27.5
+
 require (
 	charm.land/bubbles/v2 v2.2.2
 	charm.land/bubbletea/v2 v2.3.0
@@ -9,6 +11,7 @@ require (
 	github.com/alecthomas/kong v1.17.0
 	github.com/charmbracelet/x/ansi v0.12.0
 	github.com/junegunn/fzf v0.75.0
+	golang.org/x/mod v0.44.0
 )
 
 require (
