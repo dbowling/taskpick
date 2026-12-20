@@ -2,10 +2,16 @@
 version: '3'
 
 vars:
-  BIN: bin/taskpick
+  BIN: bin/taskpick{{exeExt}}
   VERSION:
     sh: git describe --tags --always --dirty 2>/dev/null || echo dev
   LDFLAGS: -s -w -X main.version={{.VERSION}}
+  # GoReleaser, govulncheck and actionlint are pinned as Go tools, one module
+  # each under tools/ so that their dependencies cannot conflict. go.sum
+  # verifies them like any other dependency, and there is nothing to install.
+  GORELEASER: go tool -modfile=tools/goreleaser/go.mod goreleaser
+  GOVULNCHECK: go tool -modfile=tools/govulncheck/go.mod govulncheck
+  ACTIONLINT: go tool -modfile=tools/actionlint/go.mod actionlint
 
 tasks:
   default:
@@ -56,18 +62,65 @@ tasks:
       - gofmt -w .
 
   tidy:
-    desc: Tidy go.mod and go.sum
+    desc: Tidy go.mod and go.sum, including the tools module
     cmds:
       - go mod tidy
+      - go -C tools/goreleaser mod tidy
+      - go -C tools/actionlint mod tidy
+      - go -C tools/govulncheck mod tidy
+
+  smoke:
+    desc: Build the binary and check that it starts
+    deps: [build]
+    cmds:
+      - '{{.BIN}} --version'
+      - '{{.BIN}} --help'
+
+  vuln:
+    desc: Look for known vulnerabilities in the code that is actually called
+    cmds:
+      - '{{.GOVULNCHECK}} ./...'
+
+  workflows:
+    desc: Lint the GitHub Actions workflows and the release scripts
+    cmds:
+      - '{{.ACTIONLINT}}'
+      - shellcheck scripts/*.sh
+      - ./scripts/test-next-version.sh
+
+  release:check:
+    desc: Validate .goreleaser.yaml
+    cmds:
+      - '{{.GORELEASER}} check'
+
+  snapshot:
+    desc: Build every release archive locally into ./dist, without publishing
+    summary: |
+      Runs GoReleaser the way the release workflow does, except that nothing is
+      published and the version is a snapshot. Handy to look at the archives.
+    cmds:
+      - '{{.GORELEASER}} release --snapshot --clean --skip=validate'
+
+  repro:
+    desc: Prove that the committed HEAD builds reproducibly (takes a few minutes)
+    summary: |
+      Builds the release archives twice from clean clones of HEAD, in different
+      directories, time zones and umasks and with empty build caches, and fails
+      unless they are byte-for-byte identical.
+    cmds:
+      - ./scripts/check-reproducible.sh
 
   ci:
     desc: Everything CI checks, in order
     cmds:
       - task: lint
       - task: test
-      - task: build
+      - task: smoke
+      - task: release:check
+      - task: workflows
+      - task: vuln
 
   clean:
     desc: Remove build output
     cmds:
-      - rm -rf bin coverage.out
+      - rm -rf bin dist coverage.out
