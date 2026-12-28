@@ -28,7 +28,7 @@ concurrency:
 jobs:
   checks:
     name: Check the tag
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -70,7 +70,7 @@ jobs:
   build:
     name: Build
     needs: [checks, ci]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -130,7 +130,7 @@ jobs:
   publish:
     name: Publish
     needs: [checks, build, reproduce]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     # Add required reviewers to this environment (Settings > Environments) to
     # approve each release after the checks above have passed.
