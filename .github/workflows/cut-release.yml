@@ -31,7 +31,7 @@ jobs:
   cut:
     name: Tag and release
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.AUTO_RELEASE != 'false')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write # create the tag
